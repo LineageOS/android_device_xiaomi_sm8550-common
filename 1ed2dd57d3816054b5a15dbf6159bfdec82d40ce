@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "c1453f86_49e1da30",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 13648
+      },
+      "writtenOn": "2026-11-29T09:14:52Z",
+      "side": 1,
+      "message": "You don\u0027t need this. Devices can put one in /odm and it will be loaded just fine.",
+      "revId": "1ed2dd57d3816054b5a15dbf6159bfdec82d40ce",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
