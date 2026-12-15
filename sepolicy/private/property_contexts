@@ -1,0 +1,3 @@
+ro.product.marketname           u:object_r:build_prop:s0 exact string
+ro.product.odm.marketname       u:object_r:build_odm_prop:s0 exact string
+ro.product.vendor.marketname    u:object_r:build_vendor_prop:s0 exact string
