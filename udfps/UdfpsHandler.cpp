@@ -13,7 +13,9 @@
 
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <atomic>
 #include <fstream>
+#include <mutex>
 #include <thread>
 
 #include <display/drm/mi_disp.h>
@@ -143,7 +145,8 @@ class XiaomiSM8550UdfpsHandler : public UdfpsHandler {
     }
 
     void onFingerDown(uint32_t x, uint32_t y, float /*minor*/, float /*major*/) {
-        if (mAuthSuccess) return;
+        std::lock_guard<std::mutex> lock(mLock);
+        if (mAuthSuccess.load()) return;
         LOG(DEBUG) << __func__ << "x: " << x << ", y: " << y;
 
         mDevice->extCmd(mDevice, COMMAND_FOD_PRESS_X, x);
@@ -166,25 +169,15 @@ class XiaomiSM8550UdfpsHandler : public UdfpsHandler {
     }
 
     void onFingerUp() {
-        LOG(DEBUG) << __func__;
+        std::lock_guard<std::mutex> lock(mLock);
+        onFingerUpLocked();
+    }
 
-        mDevice->extCmd(mDevice, COMMAND_FOD_PRESS_X, 0);
-        mDevice->extCmd(mDevice, COMMAND_FOD_PRESS_Y, 0);
-        mDevice->extCmd(mDevice, COMMAND_FOD_PRESS_STATUS, PARAM_FOD_RELEASED);
-
-        // Disable HBM
-        struct disp_local_hbm_req displayLhbmRequest = {
-                .base = displayBasePrimary,
-                .local_hbm_value = LHBM_TARGET_BRIGHTNESS_OFF_FINGER_UP,
-        };
-        ioctl(disp_fd_.get(), MI_DISP_IOCTL_SET_LOCAL_HBM, &displayLhbmRequest);
-
-        // Update fod_finger_state node in case hwmodule polls it
-        struct touch_mode_request touchRequest = {
-                .mode = TOUCH_MODE_FOD_FINGER_STATE,
-                .value = 0,
-        };
-        ioctl(touch_fd_.get(), TOUCH_IOC_SET_CUR_VALUE, &touchRequest);
+    void cancel() override {
+        std::lock_guard<std::mutex> lock(mLock);
+        mAuthSuccess = false;
+        ++mAuthSeq;
+        onFingerUpLocked();
     }
 
     void onAcquired(int32_t result, int32_t vendorCode) {
@@ -208,21 +201,53 @@ class XiaomiSM8550UdfpsHandler : public UdfpsHandler {
     }
 
     void onAuthenticationSucceeded() {
-        mAuthSuccess = true;
-        onFingerUp();
-        std::thread([this]() {
+        uint64_t seq;
+        {
+            std::lock_guard<std::mutex> lock(mLock);
+            mAuthSuccess = true;
+            seq = ++mAuthSeq;
+            onFingerUpLocked();
+        }
+        std::thread([this, seq]() {
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            mAuthSuccess = false;
+            std::lock_guard<std::mutex> lock(mLock);
+            if (mAuthSeq.load() == seq) {
+                mAuthSuccess = false;
+            }
         }).detach();
     }
 
     void onAuthenticationFailed() { onFingerUp(); }
 
   private:
+    void onFingerUpLocked() {
+        LOG(DEBUG) << __func__;
+
+        mDevice->extCmd(mDevice, COMMAND_FOD_PRESS_X, 0);
+        mDevice->extCmd(mDevice, COMMAND_FOD_PRESS_Y, 0);
+        mDevice->extCmd(mDevice, COMMAND_FOD_PRESS_STATUS, PARAM_FOD_RELEASED);
+
+        // Disable HBM
+        struct disp_local_hbm_req displayLhbmRequest = {
+                .base = displayBasePrimary,
+                .local_hbm_value = LHBM_TARGET_BRIGHTNESS_OFF_FINGER_UP,
+        };
+        ioctl(disp_fd_.get(), MI_DISP_IOCTL_SET_LOCAL_HBM, &displayLhbmRequest);
+
+        // Update fod_finger_state node in case hwmodule polls it
+        struct touch_mode_request touchRequest = {
+                .mode = TOUCH_MODE_FOD_FINGER_STATE,
+                .value = 0,
+        };
+        ioctl(touch_fd_.get(), TOUCH_IOC_SET_CUR_VALUE, &touchRequest);
+    }
+
     fingerprint_device_t* mDevice;
     android::base::unique_fd disp_fd_;
     android::base::unique_fd touch_fd_;
-    bool mAuthSuccess = false;
+    std::mutex mLock;
+    std::atomic<bool> mAuthSuccess{false};
+    std::atomic<uint64_t> mAuthSeq{0};
 };
 
 static UdfpsHandler* create() {
